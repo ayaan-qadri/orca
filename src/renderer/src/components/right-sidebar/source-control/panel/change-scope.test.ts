@@ -9,8 +9,7 @@ import {
   filterHistoryCommits,
   readRememberedChangeScope,
   rememberChangeScope,
-  provesPickedCommitGone,
-  summarizeChangeScopeEntries
+  provesPickedCommitGone
 } from './change-scope'
 
 function item(id: string): GitHistoryItem {
@@ -109,33 +108,21 @@ describe('provesPickedCommitGone', () => {
   })
 })
 
-describe('summarizeChangeScopeEntries', () => {
-  it('counts a path listed twice once and drops line totals when any row is unknown', () => {
-    expect(
-      summarizeChangeScopeEntries([
-        { path: 'a.ts', added: 2, removed: 1 },
-        { path: 'a.ts', added: 3, removed: 0 }
-      ])
-    ).toEqual({ files: 1, lines: { added: 5, removed: 1 } })
-    expect(
-      summarizeChangeScopeEntries([{ path: 'a.ts', added: 2, removed: 1 }, { path: 'logo.png' }])
-    ).toEqual({ files: 2, lines: null })
-  })
-})
-
 describe('remembered scope ownership', () => {
   it('restores a scope only for its worktree and execution owner', () => {
-    rememberChangeScope('A', { kind: 'uncommitted' }, 'host-a')
-    expect(readRememberedChangeScope('A', 'host-a')).toEqual({ kind: 'uncommitted' })
+    const pick = pickFrom(page(['c1']), 'c1')
+    rememberChangeScope('A', pick, 'host-a')
+    expect(readRememberedChangeScope('A', 'host-a')).toBe(pick)
     expect(readRememberedChangeScope('A', 'host-b')).toEqual({ kind: 'all' })
     expect(readRememberedChangeScope('B', 'host-a')).toEqual({ kind: 'all' })
   })
 
   it('keeps each folder section pick until the session clears them', () => {
-    rememberChangeScope('repo-a', { kind: 'uncommitted' }, 'local')
+    const pickA = pickFrom(page(['c2']), 'c2')
     const pick = pickFrom(page(['c1']), 'c1')
+    rememberChangeScope('repo-a', pickA, 'local')
     rememberChangeScope('repo-b', pick, 'local')
-    expect(readRememberedChangeScope('repo-a', 'local')).toEqual({ kind: 'uncommitted' })
+    expect(readRememberedChangeScope('repo-a', 'local')).toBe(pickA)
     expect(readRememberedChangeScope('repo-b', 'local')).toBe(pick)
 
     clearRememberedChangeScope()

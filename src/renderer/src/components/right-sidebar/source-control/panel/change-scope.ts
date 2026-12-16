@@ -9,10 +9,9 @@ import {
   toComposedSearchQuery
 } from '../../../../../../shared/quick-open/quick-open-path-search'
 
-/** Which changes the Source Control list shows; Staged/Changes/Committed on Branch is `all`. */
+/** Which commits COMMITTED shows: the whole branch (`all`) or one picked commit. */
 export type SourceControlChangeScope =
   | { kind: 'all' }
-  | { kind: 'uncommitted' }
   | {
       kind: 'commit'
       commit: GitHistoryItem
@@ -135,29 +134,4 @@ export function filterHistoryCommits(
 
 export function shortCommitId(item: GitHistoryItem): string {
   return item.displayId ?? item.id.slice(0, 7)
-}
-
-export type ChangeScopeSummary = {
-  files: number
-  /** Null when any row's counts are unknown (binary, unavailable), so no partial total is shown. */
-  lines: { added: number; removed: number } | null
-}
-
-export function summarizeChangeScopeEntries(
-  entries: readonly { path: string; added?: number; removed?: number }[]
-): ChangeScopeSummary {
-  const paths = new Set<string>()
-  let added = 0
-  let removed = 0
-  let known = true
-  for (const entry of entries) {
-    paths.add(entry.path)
-    if (entry.added === undefined || entry.removed === undefined) {
-      known = false
-    } else {
-      added += entry.added
-      removed += entry.removed
-    }
-  }
-  return { files: paths.size, lines: known ? { added, removed } : null }
 }

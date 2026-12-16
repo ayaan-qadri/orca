@@ -113,9 +113,11 @@ export function SourceControlPanelContent({
     normalizedFilter,
     stickyFilterActive
   )
-  const commitSurfaceShown =
-    scopeKind !== 'commit' &&
-    shouldRenderCommitArea(unresolvedConflicts.length, conflictOperation, recovery.supported)
+  const commitSurfaceShown = shouldRenderCommitArea(
+    unresolvedConflicts.length,
+    conflictOperation,
+    recovery.supported
+  )
   const showGenericEmptyState =
     scopeKind === 'all' &&
     statusReadError === undefined &&
@@ -244,18 +246,6 @@ export function SourceControlPanelContent({
         />
       )}
 
-      {scopeKind === 'uncommitted' &&
-      !hasUncommittedEntries &&
-      !normalizedFilter &&
-      statusReadError === undefined ? (
-        <div className="px-4 py-3 text-xs text-muted-foreground">
-          {t(
-            'auto.components.right.sidebar.SourceControl.scopeNoUncommitted',
-            'No uncommitted changes.'
-          )}
-        </div>
-      ) : null}
-
       {scopeKind === 'all' &&
       shouldShowSourceControlCompareUnavailableCard(
         branchSummary,
@@ -303,7 +293,12 @@ export function SourceControlPanelContent({
 
       {changeScope.kind === 'commit' ? (
         <SourceControlBranchSection
-          label={t('auto.components.right.sidebar.SourceControl.scopeCommitFiles', 'Files')}
+          // Picking a commit narrows COMMITTED; with no branch compare it is the commit alone.
+          label={
+            branchSummary?.status === 'ready'
+              ? t('auto.components.right.sidebar.SourceControl.d7ae61269b', 'Committed')
+              : t('auto.components.right.sidebar.SourceControl.scopeCommitSection', 'Commit')
+          }
           sectionKey="commit"
           headerButtonRef={commitFilesHeaderRef}
           // The whole-commit diff, as View all opens it for the other sections.
