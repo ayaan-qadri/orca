@@ -168,32 +168,29 @@ export function buildPatchedActivityCard(params: {
 }
 
 /** Resolves the folded work summary and footer text for a final answer card. */
-export function resolveLarkAnswerPresentation(input: {
-  botName: string
-  outcome: string
-  tookMs?: number
-  filledAt: number
+export function resolveLarkAnswerPresentation(
+  botName: string,
+  fill: { outcome: string; tookMs?: number; filledAt: number },
   claimed?: { createdAt?: number; steps?: readonly LarkCardStep[]; stepCount?: number }
-}): { footerText: string; workSummary?: LarkAnswerWorkSummary } {
-  const steps =
-    input.outcome === 'answered' && input.claimed?.steps?.length ? input.claimed.steps : undefined
+): { footerText: string; workSummary?: LarkAnswerWorkSummary } {
+  const steps = fill.outcome === 'answered' && claimed?.steps?.length ? claimed.steps : undefined
   if (steps) {
     const derivedMs =
-      input.claimed?.createdAt !== undefined && input.filledAt > input.claimed.createdAt
-        ? input.filledAt - input.claimed.createdAt
+      claimed?.createdAt !== undefined && fill.filledAt > claimed.createdAt
+        ? fill.filledAt - claimed.createdAt
         : undefined
     return {
-      footerText: input.botName,
+      footerText: botName,
       workSummary: {
         steps,
-        ...(input.claimed?.stepCount !== undefined ? { totalSteps: input.claimed.stepCount } : {}),
-        tookMs: input.tookMs ?? derivedMs
+        ...(claimed?.stepCount !== undefined ? { totalSteps: claimed.stepCount } : {}),
+        tookMs: fill.tookMs ?? derivedMs
       }
     }
   }
   const footerText =
-    input.outcome === 'answered' && input.tookMs !== undefined
-      ? `${input.botName} · Took ${Math.max(1, Math.round(input.tookMs / 1_000))}s`
-      : input.botName
+    fill.outcome === 'answered' && fill.tookMs !== undefined
+      ? `${botName} · Took ${Math.max(1, Math.round(fill.tookMs / 1_000))}s`
+      : botName
   return { footerText }
 }
