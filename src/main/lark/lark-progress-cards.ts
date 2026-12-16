@@ -29,6 +29,7 @@ export type LarkAnswerWorkSummary = {
 }
 
 const LARK_CARD_SUMMARY_MAX_BYTES = 120
+const LARK_CARD_SUMMARY_SCAN_MAX_CHARS = 2_048
 const LARK_STEP_TITLE_MAX_CHARS = 120
 
 export const collapseCardLine = (text: string): string => text.replace(/\s+/g, ' ').trim()
@@ -98,12 +99,16 @@ export function formatCardSummary(text: string): string {
 }
 
 export function markdownSummaryPreview(markdown: string, fallback?: string): string | undefined {
-  const plain = markdown
+  // Scan only a bounded prefix so adversarial 32 KB inputs (e.g. unmatched brackets) stay sub-millisecond.
+  const prefix = sliceAtCodeUnitLimit(markdown, LARK_CARD_SUMMARY_SCAN_MAX_CHARS)
+  const plain = prefix
     .replace(/```[^\n]*\n?/g, ' ')
-    .replace(/!\[([^\]]*)\]\([^)]*\)/g, '$1')
-    .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
-    .replace(/`([^`]*)`/g, '$1')
+    .replace(/!\[([^\]\n]*)\]\([^)\n]*\)/g, '$1')
+    .replace(/\[([^\]\n]+)\]\([^)\n]*\)/g, '$1')
+    .replace(/`([^`\n]*)`/g, '$1')
     .replace(/(\*\*|__|~~)(.*?)\1/g, '$2')
+    .replace(/(^|\n)\s*\|?(?:\s*:?-{2,}:?\s*\|)+\s*:?-{2,}:?\s*\|?\s*(?=\n|$)/g, '$1')
+    .replace(/\|/g, ' ')
     .replace(/(^|\n)\s{0,3}(?:#{1,6}\s+|>\s*|[-*+]\s+|\d+\.\s+)/g, '$1')
   return (
     formatCardSummary(plain) || (fallback ? formatCardSummary(fallback) : undefined) || undefined

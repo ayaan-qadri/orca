@@ -240,15 +240,13 @@ describe('Lark Card JSON 2.0 builder', () => {
         { title: 'Summarize root cause', status: 'pending' }
       ]
     })
-    recordLarkTurnActivity(state, {
-      text: 'Reading files',
-      steps: [
-        { title: 'Inspect billing query', status: 'completed' },
-        { title: 'Summarize root cause', status: 'in_progress' }
-      ]
-    })
-    recordLarkTurnActivity(state, { text: 'Running a command' })
-    recordLarkTurnActivity(state, { text: 'Running a command' })
+    const plan = [
+      { title: 'Inspect billing query', status: 'completed' as const },
+      { title: 'Summarize root cause', status: 'in_progress' as const }
+    ]
+    recordLarkTurnActivity(state, { text: 'Reading files', steps: plan })
+    recordLarkTurnActivity(state, { text: 'Running a command', steps: plan })
+    recordLarkTurnActivity(state, { text: 'Running a command', steps: plan })
 
     expect(buildLarkTurnSteps(state, { done: false })).toEqual([
       { title: 'Searching files', status: 'completed' },
@@ -390,6 +388,85 @@ describe('Lark Card JSON 2.0 builder', () => {
         ]
       })
     )
+  })
+
+  it('bounds chat-list preview work on a 32 KB unmatched-bracket answer and strips table pipes', () => {
+    const brackets = '['.repeat(32_000)
+    const startedAt = performance.now()
+    const card = buildAnswerCard({ markdown: brackets, footerText: 'Scout' })
+    const elapsedMs = performance.now() - startedAt
+    expect(elapsedMs).toBeLessThan(100)
+    expect(card.config.summary?.content.endsWith('…')).toBe(true)
+
+    const tableMarkdown = [
+      '| Service | Status | Latency |',
+      '| --- | :---: | ---: |',
+      '| Billing | OK | 42 ms |'
+    ].join('\n')
+    const tableCard = buildAnswerCard({ markdown: tableMarkdown, footerText: 'Scout' })
+    expect(tableCard.config.summary?.content).toBe('Service Status Latency Billing OK 42 ms')
+    expect(tableCard.config.summary?.content).not.toContain('|')
+    expect(tableCard.config.summary?.content).not.toContain('---')
+  })
+
+  it('clears saved plan steps when an activity event omits steps', () => {
+    const state: LarkTurnActivityState = {}
+    recordLarkTurnActivity(state, {
+      text: 'Updating the plan',
+      steps: [
+        { title: 'Check logs', status: 'completed' },
+        { title: 'Patch query', status: 'pending' }
+      ]
+    })
+    expect(buildLarkTurnSteps(state, { done: false })).toHaveLength(3)
+
+    recordLarkTurnActivity(state, { text: 'Running a command' })
+    expect(buildLarkTurnSteps(state, { done: false })).toEqual([
+      { title: 'Updating the plan', status: 'completed' },
+      { title: 'Running a command', status: 'in_progress' }
+    ])
+  })
+
+  it('does not double-count evicted activity titles when repeated or matched by a plan step', () => {
+    const state: LarkTurnActivityState = {}
+    for (let i = 0; i < 21; i += 1) {
+      recordLarkTurnActivity(state, { text: `Reading file-${i}.ts` })
+    }
+    expect(countLarkTurnSteps(state, buildLarkTurnSteps(state, { done: false }))).toBe(21)
+
+    // Re-entering an evicted title must keep the total at 21, not increment to 22.
+    recordLarkTurnActivity(state, { text: 'Reading file-0.ts' })
+    expect(countLarkTurnSteps(state, buildLarkTurnSteps(state, { done: false }))).toBe(21)
+
+    // A plan step matching another evicted title (file-1) must also not inflate the total.
+    recordLarkTurnActivity(state, {
+      text: 'Reading file-0.ts',
+      steps: [
+        { title: 'Reading file-1.ts', status: 'pending' },
+        { title: 'Summarize root cause', status: 'in_progress' }
+      ]
+    })
+    expect(countLarkTurnSteps(state, buildLarkTurnSteps(state, { done: false }))).toBe(22)
+  })
+
+  it('preserves plan step status when a plan task title matches an activity line', () => {
+    const state: LarkTurnActivityState = {}
+    recordLarkTurnActivity(state, {
+      text: 'Updating the plan',
+      steps: [
+        { title: 'Updating the plan', status: 'pending' },
+        { title: 'Run verification', status: 'in_progress' }
+      ]
+    })
+
+    expect(buildLarkTurnSteps(state, { done: false })).toEqual([
+      { title: 'Updating the plan', status: 'pending' },
+      { title: 'Run verification', status: 'in_progress' }
+    ])
+    expect(buildLarkTurnSteps(state, { done: true })).toEqual([
+      { title: 'Updating the plan', status: 'pending' },
+      { title: 'Run verification', status: 'completed' }
+    ])
   })
 
   it('builds interactive approval/question prompt cards and buttonless resolved cards', () => {
