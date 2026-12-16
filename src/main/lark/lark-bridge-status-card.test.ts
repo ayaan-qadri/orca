@@ -519,7 +519,7 @@ describe('LarkBridge status card recall', () => {
                 {
                   tag: 'markdown',
                   content:
-                    '• **Reading files**\n✓ Searching files\n✓ Inspect export query\n• **Summarize root cause**'
+                    '✓ Searching files\n• **Reading files**\n✓ Inspect export query\n• **Summarize root cause**'
                 }
               ]
             })
@@ -572,6 +572,79 @@ describe('LarkBridge status card recall', () => {
         ]
       }
     })
+    close()
+  })
+
+  it('keeps the newest 20 steps and persists the full step count past 20 actions into the done card', async () => {
+    const { bridge, routed, owed, emitActivity, advanceNow, endTurn, raw, close } = setup({
+      outcome: 'accepted'
+    })
+    await bridge.dispatchInbound(routed('om_msg_0001'))
+
+    for (let i = 0; i < 24; i += 1) {
+      advanceNow(100)
+      emitActivity(`Reading file-${i}.ts`)
+      await new Promise<void>((resolve) => setImmediate(resolve))
+    }
+    advanceNow(3_100)
+    emitActivity('Reading file-24.ts')
+    await vi.waitFor(() => expect(raw.patchCardMessage).toHaveBeenCalledTimes(1))
+
+    expect(raw.patchCardMessage.mock.calls.at(-1)?.[1]).toEqual(
+      expect.objectContaining({
+        body: {
+          elements: [
+            expect.objectContaining({ tag: 'column_set' }),
+            expect.objectContaining({
+              tag: 'collapsible_panel',
+              expanded: true,
+              header: expect.objectContaining({
+                title: { tag: 'plain_text', content: 'Steps (25)' }
+              }),
+              elements: [
+                {
+                  tag: 'markdown',
+                  content: expect.stringMatching(
+                    /^✓ Reading file-5\.ts[\s\S]*\n• \*\*Reading file-24\.ts\*\*$/
+                  )
+                }
+              ]
+            })
+          ]
+        }
+      })
+    )
+
+    endTurn()
+    owed.push({
+      ...answeredRow(1, 'oc_dm'),
+      fill: {
+        outcome: 'answered',
+        prose: 'Reviewed all 25 files.',
+        answerDeliveryId: 'om_msg_0001',
+        tookMs: 80_000,
+        filledAt: 1_700_000_080_000
+      }
+    })
+    await bridge.drainReplies(APP)
+
+    expect(raw.patchCardMessage.mock.calls.at(-1)?.[1]).toEqual(
+      expect.objectContaining({
+        body: {
+          elements: [
+            expect.objectContaining({
+              tag: 'collapsible_panel',
+              expanded: false,
+              header: expect.objectContaining({
+                title: { tag: 'plain_text', content: 'Worked for 1m 20s · 25 steps' }
+              })
+            }),
+            { tag: 'markdown', content: 'Reviewed all 25 files.' },
+            { tag: 'markdown', content: '<font color="grey">Scout</font>' }
+          ]
+        }
+      })
+    )
     close()
   })
 })

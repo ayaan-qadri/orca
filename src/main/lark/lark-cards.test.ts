@@ -2,16 +2,19 @@ import { describe, expect, it } from 'vitest'
 import {
   LARK_CARD_MAX_BYTES,
   buildAnswerCard,
-  buildLarkTurnSteps,
   buildNoteCard,
   buildPromptCard,
   buildResolvedPromptCard,
   buildStatusCard,
   prepareAnswerDelivery,
-  recordLarkTurnActivity,
-  serializedCardByteLength,
-  type LarkTurnActivityState
+  serializedCardByteLength
 } from './lark-cards'
+import {
+  buildLarkTurnSteps,
+  countLarkTurnSteps,
+  recordLarkTurnActivity,
+  type LarkTurnActivityState
+} from './lark-turn-progress'
 
 describe('Lark Card JSON 2.0 builder', () => {
   it('builds a compact start status card with summary, inline tiny Stop, and no Steps panel', () => {
@@ -46,7 +49,7 @@ describe('Lark Card JSON 2.0 builder', () => {
                   {
                     tag: 'div',
                     icon: { tag: 'standard_icon', token: 'time_outlined', color: 'blue' },
-                    text: { tag: 'plain_text', content: 'Thinking…' }
+                    text: { tag: 'plain_text', content: 'Thinking…', lines: 1 }
                   }
                 ]
               },
@@ -108,7 +111,7 @@ describe('Lark Card JSON 2.0 builder', () => {
               {
                 tag: 'div',
                 icon: { tag: 'standard_icon', token: 'code_outlined', color: 'blue' },
-                text: { tag: 'plain_text', content: 'Running a command' }
+                text: { tag: 'plain_text', content: 'Running a command', lines: 1 }
               }
             ]
           },
@@ -248,19 +251,145 @@ describe('Lark Card JSON 2.0 builder', () => {
     recordLarkTurnActivity(state, { text: 'Running a command' })
 
     expect(buildLarkTurnSteps(state, { done: false })).toEqual([
-      { title: 'Reading files', status: 'completed' },
       { title: 'Searching files', status: 'completed' },
+      { title: 'Reading files', status: 'completed' },
       { title: 'Running a command', status: 'in_progress' },
       { title: 'Inspect billing query', status: 'completed' },
       { title: 'Summarize root cause', status: 'in_progress' }
     ])
     expect(buildLarkTurnSteps(state, { done: true })).toEqual([
-      { title: 'Reading files', status: 'completed' },
       { title: 'Searching files', status: 'completed' },
+      { title: 'Reading files', status: 'completed' },
       { title: 'Running a command', status: 'completed' },
       { title: 'Inspect billing query', status: 'completed' },
       { title: 'Summarize root cause', status: 'completed' }
     ])
+  })
+
+  it('keeps the newest 20 steps with the latest marked in progress and counts total steps separately', () => {
+    const state: LarkTurnActivityState = {}
+    for (let i = 0; i < 30; i += 1) {
+      recordLarkTurnActivity(state, { text: `Reading file-${i}.ts` })
+    }
+
+    const liveSteps = buildLarkTurnSteps(state, { done: false })
+    const totalSteps = countLarkTurnSteps(state, liveSteps)
+    expect(liveSteps).toHaveLength(20)
+    expect(liveSteps[0]).toEqual({ title: 'Reading file-10.ts', status: 'completed' })
+    expect(liveSteps.at(-1)).toEqual({ title: 'Reading file-29.ts', status: 'in_progress' })
+    expect(totalSteps).toBe(30)
+
+    const midCard = buildStatusCard({
+      statusText: 'Reading file-29.ts',
+      steps: liveSteps,
+      totalSteps,
+      canStop: true,
+      stopValue: { action: 'stop', externalId: 'cli_1:oc_1' }
+    })
+    expect(midCard.body.elements[1]).toEqual(
+      expect.objectContaining({
+        tag: 'collapsible_panel',
+        expanded: true,
+        header: expect.objectContaining({ title: { tag: 'plain_text', content: 'Steps (30)' } })
+      })
+    )
+
+    const doneSteps = buildLarkTurnSteps(state, { done: true })
+    const doneCard = buildAnswerCard({
+      markdown: 'All 30 files inspected.',
+      footerText: 'Scout',
+      workSummary: {
+        steps: doneSteps,
+        totalSteps: countLarkTurnSteps(state, doneSteps),
+        tookMs: 300_000
+      }
+    })
+    expect(doneCard.body.elements[0]).toEqual(
+      expect.objectContaining({
+        tag: 'collapsible_panel',
+        expanded: false,
+        header: expect.objectContaining({
+          title: { tag: 'plain_text', content: 'Worked for 5m 0s · 30 steps' }
+        })
+      })
+    )
+  })
+
+  it('sends an ~18 KB answer inline without the folded summary instead of falling back to reply.md', () => {
+    const markdown = 'a'.repeat(18 * 1024)
+    const steps = Array.from({ length: 40 }, (_, i) => ({
+      title: `检查步骤 ${i} ${'汉'.repeat(80)}`,
+      status: 'completed' as const
+    }))
+    const withSummary = buildAnswerCard({
+      markdown,
+      footerText: 'Scout',
+      workSummary: { steps, totalSteps: 40, tookMs: 42_000 }
+    })
+    expect(serializedCardByteLength(withSummary)).toBeGreaterThan(LARK_CARD_MAX_BYTES)
+
+    const delivery = prepareAnswerDelivery({
+      markdown,
+      footerText: 'Scout',
+      workSummary: { steps, totalSteps: 40, tookMs: 42_000 }
+    })
+    expect(delivery.mode).toBe('card')
+    if (delivery.mode === 'card') {
+      expect(serializedCardByteLength(delivery.card)).toBeLessThanOrEqual(LARK_CARD_MAX_BYTES)
+      expect(delivery.card.body.elements).toEqual([
+        { tag: 'markdown', content: markdown },
+        { tag: 'markdown', content: '<font color="grey">Scout</font>' }
+      ])
+    }
+  })
+
+  it('clamps top-row status text to one line, escapes markdown in step titles, and cuts step titles at 120 characters', () => {
+    const chinese100 = '中'.repeat(100)
+    const chinese130 = '文'.repeat(130)
+    const card = buildStatusCard({
+      statusText: `Running pnpm test ${'src/main/lark/long-file-name.test.ts '.repeat(4)}`,
+      steps: [
+        {
+          title: 'Fix **bold** [x](http://e.com) `code` _em_ ~del~ <at id=all>',
+          status: 'in_progress'
+        },
+        { title: chinese100, status: 'completed' },
+        { title: chinese130, status: 'pending' }
+      ],
+      canStop: true,
+      stopValue: { action: 'stop', externalId: 'cli_1:oc_1' }
+    })
+
+    expect(card.body.elements[0]).toEqual(
+      expect.objectContaining({
+        tag: 'column_set',
+        columns: expect.arrayContaining([
+          expect.objectContaining({
+            elements: [
+              expect.objectContaining({
+                tag: 'div',
+                text: expect.objectContaining({ tag: 'plain_text', lines: 1 })
+              })
+            ]
+          })
+        ])
+      })
+    )
+    expect(card.body.elements[1]).toEqual(
+      expect.objectContaining({
+        tag: 'collapsible_panel',
+        elements: [
+          {
+            tag: 'markdown',
+            content: [
+              '• **Fix \\*\\*bold\\*\\* \\[x\\]\\(http://e.com\\) \\`code\\` \\_em\\_ \\~del\\~ &lt;at id=all&gt;**',
+              `✓ ${chinese100}`,
+              `○ ${'文'.repeat(119)}…`
+            ].join('\n')
+          }
+        ]
+      })
+    )
   })
 
   it('builds interactive approval/question prompt cards and buttonless resolved cards', () => {

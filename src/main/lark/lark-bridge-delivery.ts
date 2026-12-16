@@ -1,6 +1,5 @@
 // Outbound Card JSON 2.0 and file delivery helpers for LarkBridge.
 import type { ConnectorAsker } from '../../shared/connectors/connector-cloud-contract'
-import type { ConnectorTurnActivityStep } from '../../shared/connectors/connector-turn-activity-contract'
 import { localConnectorContextItem } from '../external-conversations/local-connector-admission'
 import {
   buildNoteCard,
@@ -9,6 +8,7 @@ import {
   type LarkAnswerWorkSummary,
   type LarkCard2
 } from './lark-cards'
+import type { LarkTurnActivityState } from './lark-turn-progress'
 import { LarkApiError } from './lark-http-transport'
 import { larkConversationExternalId, parseLarkConversationExternalId } from './lark-message-text'
 import type { LarkRestClient } from './lark-rest-client'
@@ -23,16 +23,14 @@ export type LarkDeliveryTarget = {
   isGroup: boolean
 }
 
-export type ActiveLarkTurnUi = LarkDeliveryTarget & {
-  /** Delivery ids (inbound Lark message ids) of the messages this turn answers. */
-  deliveryIds: string[]
-  statusMessageId?: string
-  lastPatchedAt: number
-  startedAt: number
-  activityPhases?: string[]
-  currentActivity?: string
-  planSteps?: ConnectorTurnActivityStep[]
-}
+export type ActiveLarkTurnUi = LarkDeliveryTarget &
+  LarkTurnActivityState & {
+    /** Delivery ids (inbound Lark message ids) of the messages this turn answers. */
+    deliveryIds: string[]
+    statusMessageId?: string
+    lastPatchedAt: number
+    startedAt: number
+  }
 
 export function resolveLarkDeliveryTarget(
   stateStore: LarkStateStore,

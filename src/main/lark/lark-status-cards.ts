@@ -1,7 +1,8 @@
 // Lifecycle helpers for Lark Thinking/Stop status cards across live turns and process restarts.
 import type { ConnectorReplyJournal } from '../connector-cloud/connector-reply-outbox'
 import { deliverLarkMessage, type ActiveLarkTurnUi } from './lark-bridge-delivery'
-import { buildLarkTurnSteps, buildStatusCard, type LarkCardStep } from './lark-cards'
+import { buildStatusCard, type LarkCardStep } from './lark-cards'
+import { doneLarkTurnStepFields } from './lark-turn-progress'
 import { larkReplyAccount, parseLarkConversationExternalId } from './lark-message-text'
 import type { LarkRestClient } from './lark-rest-client'
 import type { LarkStateStore } from './lark-state-store'
@@ -27,6 +28,7 @@ export type ClaimedLarkStatusCard = {
   alreadyPatched: boolean
   createdAt?: number
   steps?: LarkCardStep[]
+  stepCount?: number
   release: () => void
 }
 
@@ -102,14 +104,13 @@ export async function releaseTurnSlot(
     if (turn.statusMessageId) {
       running.statusMessageId = turn.statusMessageId
       running.lastPatchedAt = turn.lastPatchedAt
-      const steps = buildLarkTurnSteps(running, { done: true })
       stateStore?.upsertPendingStatusCard({
         appId: running.appId,
         externalId,
         messageId: running.statusMessageId,
         deliveryIds: running.deliveryIds,
         createdAt: running.startedAt,
-        ...(steps.length > 0 ? { steps } : {})
+        ...doneLarkTurnStepFields(running)
       })
     }
     return
@@ -124,13 +125,7 @@ export async function releaseTurnSlot(
   }
 }
 
-type CollectedStatusCard = {
-  appId: string
-  messageId: string
-  alreadyPatched: boolean
-  createdAt?: number
-  steps?: LarkCardStep[]
-}
+type CollectedStatusCard = Omit<ClaimedLarkStatusCard, 'release'> & { appId: string }
 
 function collectAnsweredTurnCards(
   turns: Map<string, ActiveLarkTurnUi[]>,
@@ -140,7 +135,6 @@ function collectAnsweredTurnCards(
   answerDeliveryId?: string
 ): CollectedStatusCard[] {
   const answered = new Set(deliveryIds)
-  const cards: CollectedStatusCard[] = []
   const byId = new Map<string, CollectedStatusCard>()
   const parsed = stateStore ? parseLarkConversationExternalId(externalId) : null
   if (parsed && stateStore) {
@@ -149,7 +143,7 @@ function collectAnsweredTurnCards(
         card.deliveryIds.some((id) => answered.has(id)) &&
         (!card.patchedAnswerDeliveryId || card.patchedAnswerDeliveryId === answerDeliveryId)
       ) {
-        const entry = {
+        byId.set(card.messageId, {
           appId: card.appId,
           messageId: card.messageId,
           alreadyPatched: Boolean(
@@ -158,10 +152,9 @@ function collectAnsweredTurnCards(
             card.patchedAnswerDeliveryId === answerDeliveryId
           ),
           createdAt: card.createdAt,
-          ...(card.steps?.length ? { steps: card.steps } : {})
-        }
-        byId.set(card.messageId, entry)
-        cards.push(entry)
+          ...(card.steps?.length ? { steps: card.steps } : {}),
+          ...(card.stepCount !== undefined ? { stepCount: card.stepCount } : {})
+        })
       }
     }
   }
@@ -170,24 +163,24 @@ function collectAnsweredTurnCards(
     const cardId = turn.statusMessageId
     if (cardId && turn.deliveryIds.some((id) => answered.has(id))) {
       turn.statusMessageId = undefined
-      const liveSteps = buildLarkTurnSteps(turn, { done: true })
+      const live = doneLarkTurnStepFields(turn)
       const existing = byId.get(cardId)
       if (existing) {
-        existing.steps = liveSteps.length > 0 ? liveSteps : existing.steps
+        if (live.steps) {
+          Object.assign(existing, live)
+        }
         continue
       }
-      const entry: CollectedStatusCard = {
+      byId.set(cardId, {
         appId: turn.appId,
         messageId: cardId,
         alreadyPatched: false,
         createdAt: turn.startedAt,
-        ...(liveSteps.length > 0 ? { steps: liveSteps } : {})
-      }
-      byId.set(cardId, entry)
-      cards.push(entry)
+        ...live
+      })
     }
   }
-  return cards
+  return [...byId.values()]
 }
 
 /** Claims the newest status card for an answered turn to update in place, recalling any older duplicates. */
@@ -218,13 +211,8 @@ export async function claimAnsweredTurnStatusCard(
       await deletePendingStatusCard(client, stateStore, stale.appId, stale.messageId)
     }
   }
-  return {
-    messageId: primary.messageId,
-    alreadyPatched: primary.alreadyPatched,
-    ...(primary.createdAt !== undefined ? { createdAt: primary.createdAt } : {}),
-    ...(primary.steps?.length ? { steps: primary.steps } : {}),
-    release
-  }
+  const { appId: _appId, ...claimed } = primary
+  return { ...claimed, release }
 }
 
 /** Recalls only the answered turn's card (in-memory or persisted from before restart): once that turn

@@ -1,5 +1,6 @@
 // Card JSON 2.0 progress/steps builders and chat-list summary previews.
 import { formatNativeChatDuration } from '../../shared/native-chat/transcript/turns/native-chat-duration'
+import { sliceAtCodeUnitLimit } from '../../shared/text/surrogate-safe-text-slice'
 
 /** Safe margin below Feishu/Lark's 30 KB interactive card limit. */
 export const LARK_CARD_MAX_BYTES = 24 * 1024
@@ -9,7 +10,7 @@ export type LarkCard2 = {
   config: {
     wide_screen_mode: true
     update_multi: true
-    width_mode?: 'compact' | 'fill'
+    width_mode?: 'compact'
     summary?: { content: string }
   }
   header?: {
@@ -21,15 +22,39 @@ export type LarkCard2 = {
 
 export type LarkCardStep = { title: string; status: 'completed' | 'in_progress' | 'pending' }
 
-export type LarkAnswerWorkSummary = { steps: readonly LarkCardStep[]; tookMs?: number }
+export type LarkAnswerWorkSummary = {
+  steps: readonly LarkCardStep[]
+  totalSteps?: number
+  tookMs?: number
+}
 
 const LARK_CARD_SUMMARY_MAX_BYTES = 120
-const LARK_STEP_TITLE_MAX_BYTES = 160
+const LARK_STEP_TITLE_MAX_CHARS = 120
 
 export const collapseCardLine = (text: string): string => text.replace(/\s+/g, ' ').trim()
 
+export function clipCardChars(text: string, maxChars: number): string {
+  const line = collapseCardLine(text)
+  return line.length <= maxChars ? line : `${sliceAtCodeUnitLimit(line, maxChars - 1).trimEnd()}…`
+}
+
 export function escapeCardHtml(text: string): string {
   return text.replace(/[<>&]/g, (c) => (c === '<' ? '&lt;' : c === '>' ? '&gt;' : '&amp;'))
+}
+
+function escapeCardMarkdown(text: string): string {
+  return text.replace(/[\\*_~`[\]()<>&]/g, (ch) => {
+    if (ch === '<') {
+      return '&lt;'
+    }
+    if (ch === '>') {
+      return '&gt;'
+    }
+    if (ch === '&') {
+      return '&amp;'
+    }
+    return `\\${ch}`
+  })
 }
 
 export function truncateUtf8(text: string, maxBytes: number): string {
@@ -52,7 +77,7 @@ export function makeCard(
   elements: Record<string, unknown>[],
   header?: LarkCard2['header'],
   summary?: string,
-  widthMode?: 'compact' | 'fill'
+  widthMode?: 'compact'
 ): LarkCard2 {
   return {
     schema: '2.0',
@@ -93,7 +118,7 @@ const statusIconToken = (statusText: string): string =>
       : 'time_outlined'
 
 function formatStepLine(step: LarkCardStep): string {
-  const text = escapeCardHtml(truncateUtf8(collapseCardLine(step.title), LARK_STEP_TITLE_MAX_BYTES))
+  const text = escapeCardMarkdown(clipCardChars(step.title, LARK_STEP_TITLE_MAX_CHARS))
   return step.status === 'in_progress'
     ? `• **${text}**`
     : step.status === 'pending'
@@ -128,7 +153,7 @@ export function buildStepsPanel(input: {
 }
 
 export function formatWorkSummaryTitle(workSummary: LarkAnswerWorkSummary): string {
-  const count = workSummary.steps.length
+  const count = Math.max(workSummary.steps.length, workSummary.totalSteps ?? 0)
   const stepsLabel = count === 1 ? '1 step' : `${count} steps`
   if (workSummary.tookMs === undefined) {
     return stepsLabel
@@ -139,10 +164,11 @@ export function formatWorkSummaryTitle(workSummary: LarkAnswerWorkSummary): stri
 export function buildStatusCard(input: {
   statusText: string
   steps?: readonly LarkCardStep[]
+  totalSteps?: number
   canStop?: boolean
   stopValue?: Record<string, string>
 }): LarkCard2 {
-  const statusText = collapseCardLine(input.statusText) || 'Working…'
+  const statusText = clipCardChars(input.statusText, LARK_STEP_TITLE_MAX_CHARS) || 'Working…'
   const columns: Record<string, unknown>[] = [
     {
       tag: 'column',
@@ -153,7 +179,7 @@ export function buildStatusCard(input: {
         {
           tag: 'div',
           icon: { tag: 'standard_icon', token: statusIconToken(statusText), color: 'blue' },
-          text: { tag: 'plain_text', content: statusText }
+          text: { tag: 'plain_text', content: statusText, lines: 1 }
         }
       ]
     }
@@ -183,12 +209,13 @@ export function buildStatusCard(input: {
   }
   const summary = formatCardSummary(statusText)
   const steps = input.steps?.filter((step) => step.title.trim().length > 0) ?? []
+  const totalCount = Math.max(steps.length, input.totalSteps ?? 0)
   const make = (visibleSteps: readonly LarkCardStep[]): LarkCard2 => {
     const elements: Record<string, unknown>[] = [statusRow]
     if (visibleSteps.length > 0) {
       elements.push(
         buildStepsPanel({
-          title: `Steps (${visibleSteps.length})`,
+          title: `Steps (${totalCount})`,
           steps: visibleSteps,
           expanded: true
         })

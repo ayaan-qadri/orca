@@ -20,11 +20,6 @@ export {
   type LarkCard2,
   type LarkCardStep
 } from './lark-progress-cards'
-export {
-  buildLarkTurnSteps,
-  recordLarkTurnActivity,
-  type LarkTurnActivityState
-} from './lark-turn-progress'
 
 export type LarkCardButtonOption = {
   id: string
@@ -184,6 +179,15 @@ export function prepareAnswerDelivery(input: {
   const fullCard = buildAnswerCard(input)
   if (serializedCardByteLength(fullCard) <= LARK_CARD_MAX_BYTES) {
     return { mode: 'card', card: fullCard }
+  }
+  if (input.workSummary && input.workSummary.steps.length > 0) {
+    const withoutSummary = buildAnswerCard({
+      markdown: input.markdown,
+      footerText: input.footerText
+    })
+    if (serializedCardByteLength(withoutSummary) <= LARK_CARD_MAX_BYTES) {
+      return { mode: 'card', card: withoutSummary }
+    }
   }
   const notice = '\n\n*(Full response attached as `reply.md`.)*'
   let budget = Math.max(1024, LARK_CARD_MAX_BYTES - 2048)
