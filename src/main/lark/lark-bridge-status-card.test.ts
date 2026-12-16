@@ -24,7 +24,7 @@ function fakeClient(opts: { failChat?: string } = {}) {
   const replies: { messageId: string; replyInThread: boolean }[] = []
   const client = {
     addReaction: vi.fn(async () => ({ reactionId: 'r' })),
-    sendMessage: vi.fn(async (input: { receiveId: string }) => {
+    sendMessage: vi.fn(async (input: { receiveId: string; content?: unknown }) => {
       if (opts.failChat && input.receiveId === opts.failChat) {
         throw new LarkApiError({
           httpStatus: 400,
@@ -178,13 +178,17 @@ function setup(send: { outcome: 'accepted'; inTurn?: boolean }) {
       } as never)
     }
   }
-  const emitActivity = (text: string) => {
+  const emitActivity = (
+    text: string | undefined,
+    steps?: { title: string; status: 'pending' | 'in_progress' | 'completed' }[]
+  ) => {
     for (const listener of listeners) {
-      // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: the bridge reads only kind, conversation and text
+      // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: the bridge reads only kind, conversation, text and steps
       listener({
         kind: 'activity',
         conversation: { source: 'lark', externalId },
-        text
+        ...(text !== undefined ? { text } : {}),
+        ...(steps !== undefined ? { steps } : {})
       } as never)
     }
   }
@@ -454,6 +458,120 @@ describe('LarkBridge status card recall', () => {
       'fallback-delivered report'
     )
     expect(raw.sendMessage).toHaveBeenCalledTimes(sendsBefore)
+    close()
+  })
+
+  it('patches expanded deduplicated steps mid-turn and folds them into the done answer card', async () => {
+    const { bridge, routed, owed, emitActivity, advanceNow, endTurn, raw, close } = setup({
+      outcome: 'accepted'
+    })
+    await bridge.dispatchInbound(routed('om_msg_0001'))
+
+    expect(raw.sendMessage.mock.calls[0]?.[0]).toEqual(
+      expect.objectContaining({
+        content: expect.objectContaining({
+          config: {
+            wide_screen_mode: true,
+            update_multi: true,
+            width_mode: 'compact',
+            summary: { content: 'Thinking…' }
+          },
+          body: { elements: [expect.objectContaining({ tag: 'column_set' })] }
+        })
+      })
+    )
+
+    // Throttled activity still records its step; later patches deduplicate repeated phases and plan snapshots.
+    advanceNow(1_000)
+    emitActivity('Reading files')
+    advanceNow(3_000)
+    emitActivity('Searching files', [
+      { title: 'Inspect export query', status: 'in_progress' },
+      { title: 'Summarize root cause', status: 'pending' }
+    ])
+    await vi.waitFor(() => expect(raw.patchCardMessage).toHaveBeenCalledTimes(1))
+
+    advanceNow(3_500)
+    emitActivity('Reading files', [
+      { title: 'Inspect export query', status: 'completed' },
+      { title: 'Summarize root cause', status: 'in_progress' }
+    ])
+    await vi.waitFor(() => expect(raw.patchCardMessage).toHaveBeenCalledTimes(2))
+
+    expect(raw.patchCardMessage.mock.calls[1]?.[1]).toEqual(
+      expect.objectContaining({
+        config: {
+          wide_screen_mode: true,
+          update_multi: true,
+          width_mode: 'compact',
+          summary: { content: 'Reading files' }
+        },
+        body: {
+          elements: [
+            expect.objectContaining({ tag: 'column_set' }),
+            expect.objectContaining({
+              tag: 'collapsible_panel',
+              expanded: true,
+              header: expect.objectContaining({
+                title: { tag: 'plain_text', content: 'Steps (4)' }
+              }),
+              elements: [
+                {
+                  tag: 'markdown',
+                  content:
+                    '• **Reading files**\n✓ Searching files\n✓ Inspect export query\n• **Summarize root cause**'
+                }
+              ]
+            })
+          ]
+        }
+      })
+    )
+
+    // End the turn BEFORE draining replies (shifting the in-memory queue) to verify persisted steps survive into Done.
+    endTurn()
+    owed.push({
+      ...answeredRow(1, 'oc_dm'),
+      fill: {
+        outcome: 'answered',
+        prose: 'Root cause: missing date filter on billing rollup.',
+        answerDeliveryId: 'om_msg_0001',
+        tookMs: 18_000,
+        filledAt: 1_700_000_018_000
+      }
+    })
+    await bridge.drainReplies(APP)
+
+    expect(raw.patchCardMessage).toHaveBeenCalledTimes(3)
+    const doneCard = raw.patchCardMessage.mock.calls[2]?.[1]
+    expect(JSON.stringify(doneCard)).not.toContain('"tag":"button"')
+    expect(doneCard).toEqual({
+      schema: '2.0',
+      config: {
+        wide_screen_mode: true,
+        update_multi: true,
+        summary: { content: 'Root cause: missing date filter on billing rollup.' }
+      },
+      body: {
+        elements: [
+          expect.objectContaining({
+            tag: 'collapsible_panel',
+            expanded: false,
+            header: expect.objectContaining({
+              title: { tag: 'plain_text', content: 'Worked for 18s · 4 steps' }
+            })
+          }),
+          {
+            tag: 'markdown',
+            content: 'Root cause: missing date filter on billing rollup.'
+          },
+          {
+            tag: 'markdown',
+            content: '<font color="grey">Scout</font>'
+          }
+        ]
+      }
+    })
     close()
   })
 })

@@ -1,6 +1,6 @@
 // In-place Card JSON 2.0 patching, activity-patch serialization, and recall fallback for status cards.
 import { deliverLarkAnswer, type ActiveLarkTurnUi } from './lark-bridge-delivery'
-import type { LarkCard2 } from './lark-cards'
+import { buildLarkTurnSteps, type LarkCard2 } from './lark-cards'
 import { isLarkTransientError } from './lark-http-transport'
 import type { LarkRestClient } from './lark-rest-client'
 import { pairKey, type LarkPendingStatusCard } from './lark-state-codec'
@@ -282,9 +282,14 @@ export async function settleTurnEndStatusCard(params: {
     }
     return
   }
-  const tookSec = Math.max(1, Math.round((nowMs - turn.startedAt) / 1_000))
-  await deliverLarkAnswer(client, turn, markdown, `${turn.botName} · Took ${tookSec}s`, {
+  const tookMs = Math.max(0, nowMs - turn.startedAt)
+  const tookSec = Math.max(1, Math.round(tookMs / 1_000))
+  const steps = buildLarkTurnSteps(turn, { done: true })
+  const workSummary = steps.length > 0 ? { steps, tookMs } : undefined
+  const footerText = workSummary ? turn.botName : `${turn.botName} · Took ${tookSec}s`
+  await deliverLarkAnswer(client, turn, markdown, footerText, {
     replyInThreadDisabled,
+    workSummary,
     ...(cardId
       ? {
           updateStatusCard: (card) =>

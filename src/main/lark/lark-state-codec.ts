@@ -4,6 +4,7 @@ import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { dirname } from 'node:path'
 import * as z from 'zod'
 import { lazyZodSchema } from '../../shared/schema/lazy-zod-schema'
+import type { LarkCardStep } from './lark-progress-cards'
 
 export type LarkThreadRecord = {
   appId: string
@@ -30,6 +31,7 @@ export type LarkPendingStatusCard = {
   createdAt: number
   patchedAnswerDeliveryId?: string
   patchConfirmed?: boolean
+  steps?: LarkCardStep[]
 }
 
 const LarkThreadRecordSchema = lazyZodSchema(() =>
@@ -61,6 +63,13 @@ const LarkSeenMessageSchema = lazyZodSchema(() =>
   })
 )
 
+const LarkCardStepSchema = lazyZodSchema(() =>
+  z.object({
+    title: z.string(),
+    status: z.enum(['completed', 'in_progress', 'pending'])
+  })
+)
+
 const LarkPendingStatusCardSchema = lazyZodSchema(() =>
   z.object({
     appId: z.string(),
@@ -69,7 +78,8 @@ const LarkPendingStatusCardSchema = lazyZodSchema(() =>
     deliveryIds: z.array(z.string()),
     createdAt: z.number(),
     patchedAnswerDeliveryId: z.string().optional(),
-    patchConfirmed: z.boolean().optional()
+    patchConfirmed: z.boolean().optional(),
+    steps: z.array(LarkCardStepSchema).optional()
   })
 )
 

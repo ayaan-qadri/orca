@@ -16,6 +16,7 @@ import {
   type ActiveLarkTurnUi
 } from './lark-bridge-delivery'
 import { buildNoteCard, type LarkCard2 } from './lark-cards'
+import { resolveLarkAnswerPresentation } from './lark-turn-progress'
 import { larkReplyAccount } from './lark-message-text'
 import type { LarkRestClient } from './lark-rest-client'
 import type { LarkStateStore } from './lark-state-store'
@@ -239,14 +240,18 @@ export class LarkReplyDrainer {
         })
         return
       }
-      const footerText =
-        outcome === 'answered' && tookMs !== undefined
-          ? `${target.botName} · Took ${Math.max(1, Math.round(tookMs / 1_000))}s`
-          : target.botName
+      const { footerText, workSummary } = resolveLarkAnswerPresentation({
+        botName: target.botName,
+        outcome,
+        tookMs,
+        filledAt: row.fill.filledAt,
+        claimed
+      })
       await deliverLarkAnswer(client, target, markdown, footerText, {
         replyInThreadDisabled: this.deps.replyInThreadDisabled,
         uuid: answerDeliveryId,
-        updateStatusCard
+        updateStatusCard,
+        workSummary
       })
     } finally {
       claimed?.release()

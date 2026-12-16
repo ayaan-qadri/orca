@@ -1,38 +1,266 @@
 import { describe, expect, it } from 'vitest'
 import {
   LARK_CARD_MAX_BYTES,
+  buildAnswerCard,
+  buildLarkTurnSteps,
   buildNoteCard,
   buildPromptCard,
   buildResolvedPromptCard,
   buildStatusCard,
   prepareAnswerDelivery,
-  serializedCardByteLength
+  recordLarkTurnActivity,
+  serializedCardByteLength,
+  type LarkTurnActivityState
 } from './lark-cards'
 
 describe('Lark Card JSON 2.0 builder', () => {
-  it('builds a schema 2.0 status card with update_multi and a Stop callback button', () => {
+  it('builds a compact start status card with summary, inline tiny Stop, and no Steps panel', () => {
+    const stopValue = { action: 'stop', externalId: 'cli_1:oc_1' }
     const card = buildStatusCard({
-      statusText: 'Running tests…',
-      stepLabel: 'Step 2',
-      botName: 'Scout',
+      statusText: 'Thinking…',
       canStop: true,
-      stopValue: { action: 'stop', conversationId: 'cli_1:oc_1' }
+      stopValue
+    })
+
+    expect(card).toEqual({
+      schema: '2.0',
+      config: {
+        wide_screen_mode: true,
+        update_multi: true,
+        width_mode: 'compact',
+        summary: { content: 'Thinking…' }
+      },
+      body: {
+        elements: [
+          {
+            tag: 'column_set',
+            flex_mode: 'none',
+            horizontal_spacing: '8px',
+            columns: [
+              {
+                tag: 'column',
+                width: 'weighted',
+                weight: 1,
+                vertical_align: 'center',
+                elements: [
+                  {
+                    tag: 'div',
+                    icon: { tag: 'standard_icon', token: 'time_outlined', color: 'blue' },
+                    text: { tag: 'plain_text', content: 'Thinking…' }
+                  }
+                ]
+              },
+              {
+                tag: 'column',
+                width: 'auto',
+                vertical_align: 'center',
+                elements: [
+                  {
+                    tag: 'button',
+                    type: 'default',
+                    size: 'tiny',
+                    icon: { tag: 'standard_icon', token: 'stop_outlined', color: 'grey' },
+                    text: { tag: 'plain_text', content: 'Stop' },
+                    behaviors: [{ type: 'callback', value: stopValue }]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    })
+    expect(JSON.stringify(card)).not.toContain('element_id')
+  })
+
+  it('builds a mid-turn status card with expanded Steps panel, current summary, and unchanged Stop callback', () => {
+    const stopValue = { action: 'stop', externalId: 'cli_1:oc_1' }
+    const card = buildStatusCard({
+      statusText: 'Running a command',
+      steps: [
+        { title: 'Reading files', status: 'completed' },
+        { title: 'Searching files', status: 'completed' },
+        { title: 'Running a command', status: 'in_progress' },
+        { title: 'Summarize root cause', status: 'pending' }
+      ],
+      canStop: true,
+      stopValue
+    })
+
+    expect(card.config).toEqual({
+      wide_screen_mode: true,
+      update_multi: true,
+      width_mode: 'compact',
+      summary: { content: 'Running a command' }
+    })
+    expect(card.body.elements).toEqual([
+      {
+        tag: 'column_set',
+        flex_mode: 'none',
+        horizontal_spacing: '8px',
+        columns: [
+          {
+            tag: 'column',
+            width: 'weighted',
+            weight: 1,
+            vertical_align: 'center',
+            elements: [
+              {
+                tag: 'div',
+                icon: { tag: 'standard_icon', token: 'code_outlined', color: 'blue' },
+                text: { tag: 'plain_text', content: 'Running a command' }
+              }
+            ]
+          },
+          {
+            tag: 'column',
+            width: 'auto',
+            vertical_align: 'center',
+            elements: [
+              {
+                tag: 'button',
+                type: 'default',
+                size: 'tiny',
+                icon: { tag: 'standard_icon', token: 'stop_outlined', color: 'grey' },
+                text: { tag: 'plain_text', content: 'Stop' },
+                behaviors: [{ type: 'callback', value: stopValue }]
+              }
+            ]
+          }
+        ]
+      },
+      {
+        tag: 'collapsible_panel',
+        expanded: true,
+        background_color: 'grey',
+        padding: '6px 10px',
+        border: { color: 'grey', corner_radius: '6px' },
+        header: {
+          title: { tag: 'plain_text', content: 'Steps (4)' },
+          icon: {
+            tag: 'standard_icon',
+            token: 'down-small-ccm_outlined',
+            color: 'grey',
+            size: '14px 14px'
+          },
+          icon_position: 'right',
+          icon_expanded_angle: -180
+        },
+        elements: [
+          {
+            tag: 'markdown',
+            content:
+              '✓ Reading files\n✓ Searching files\n• **Running a command**\n○ Summarize root cause'
+          }
+        ]
+      }
+    ])
+    expect(JSON.stringify(card)).not.toContain('element_id')
+  })
+
+  it('builds a done answer card with folded work summary panel, answer preview summary, and grey footer', () => {
+    const markdown =
+      'The nightly export timed out after **120 s** because the query scans all historical rows.\n\n- **Cause:** Missing date filter.'
+    const card = buildAnswerCard({
+      markdown,
+      footerText: 'Scout',
+      workSummary: {
+        tookMs: 18_000,
+        steps: [
+          { title: 'Reading files', status: 'completed' },
+          { title: 'Searching files', status: 'completed' },
+          { title: 'Running a command', status: 'completed' }
+        ]
+      }
     })
 
     expect(card.schema).toBe('2.0')
-    expect(card.config).toEqual({ wide_screen_mode: true, update_multi: true })
-    expect(card.body.elements).toHaveLength(3)
-    expect(card.body.elements[1]).toEqual({
-      tag: 'button',
-      type: 'default',
-      text: { tag: 'plain_text', content: 'Stop' },
-      behaviors: [
-        {
-          type: 'callback',
-          value: { action: 'stop', conversationId: 'cli_1:oc_1' }
-        }
+    expect(card.config).toEqual({
+      wide_screen_mode: true,
+      update_multi: true,
+      summary: {
+        content:
+          'The nightly export timed out after 120 s because the query scans all historical rows. Cause: Missing date filter.'
+      }
+    })
+    expect(card.body.elements).toEqual([
+      {
+        tag: 'collapsible_panel',
+        expanded: false,
+        background_color: 'grey',
+        padding: '6px 10px',
+        border: { color: 'grey', corner_radius: '6px' },
+        header: {
+          title: { tag: 'plain_text', content: 'Worked for 18s · 3 steps' },
+          icon: {
+            tag: 'standard_icon',
+            token: 'down-small-ccm_outlined',
+            color: 'grey',
+            size: '14px 14px'
+          },
+          icon_position: 'right',
+          icon_expanded_angle: -180
+        },
+        elements: [
+          {
+            tag: 'markdown',
+            content: '✓ Reading files\n✓ Searching files\n✓ Running a command'
+          }
+        ]
+      },
+      { tag: 'markdown', content: markdown },
+      { tag: 'markdown', content: '<font color="grey">Scout</font>' }
+    ])
+  })
+
+  it('omits the folded summary panel on done answer cards when 0 steps ran', () => {
+    const card = buildAnswerCard({
+      markdown: 'All checks passed.',
+      footerText: 'Scout · Took 2s',
+      workSummary: { tookMs: 2_000, steps: [] }
+    })
+
+    expect(card.config.summary).toEqual({ content: 'All checks passed.' })
+    expect(card.body.elements).toEqual([
+      { tag: 'markdown', content: 'All checks passed.' },
+      { tag: 'markdown', content: '<font color="grey">Scout · Took 2s</font>' }
+    ])
+  })
+
+  it('deduplicates repeated activity phases and replaces plan step snapshots across patches', () => {
+    const state: LarkTurnActivityState = {}
+    recordLarkTurnActivity(state, { text: 'Reading files' })
+    recordLarkTurnActivity(state, {
+      text: 'Searching files',
+      steps: [
+        { title: 'Inspect billing query', status: 'in_progress' },
+        { title: 'Summarize root cause', status: 'pending' }
       ]
     })
+    recordLarkTurnActivity(state, {
+      text: 'Reading files',
+      steps: [
+        { title: 'Inspect billing query', status: 'completed' },
+        { title: 'Summarize root cause', status: 'in_progress' }
+      ]
+    })
+    recordLarkTurnActivity(state, { text: 'Running a command' })
+    recordLarkTurnActivity(state, { text: 'Running a command' })
+
+    expect(buildLarkTurnSteps(state, { done: false })).toEqual([
+      { title: 'Reading files', status: 'completed' },
+      { title: 'Searching files', status: 'completed' },
+      { title: 'Running a command', status: 'in_progress' },
+      { title: 'Inspect billing query', status: 'completed' },
+      { title: 'Summarize root cause', status: 'in_progress' }
+    ])
+    expect(buildLarkTurnSteps(state, { done: true })).toEqual([
+      { title: 'Reading files', status: 'completed' },
+      { title: 'Searching files', status: 'completed' },
+      { title: 'Running a command', status: 'completed' },
+      { title: 'Inspect billing query', status: 'completed' },
+      { title: 'Summarize root cause', status: 'completed' }
+    ])
   })
 
   it('builds interactive approval/question prompt cards and buttonless resolved cards', () => {

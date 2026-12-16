@@ -78,7 +78,8 @@ export class LarkStateStore {
       for (const card of res.snapshot.pendingStatusCards ?? []) {
         this.pendingStatusCards.set(pairKey(card.appId, card.messageId), {
           ...card,
-          deliveryIds: [...card.deliveryIds]
+          deliveryIds: [...card.deliveryIds],
+          ...(card.steps ? { steps: card.steps.map((step) => ({ ...step })) } : {})
         })
       }
     }
@@ -209,7 +210,8 @@ export class LarkStateStore {
     const key = pairKey(card.appId, card.messageId)
     this.pendingStatusCards.set(key, {
       ...card,
-      deliveryIds: [...new Set(card.deliveryIds)]
+      deliveryIds: [...new Set(card.deliveryIds)],
+      ...(card.steps ? { steps: card.steps.map((step) => ({ ...step })) } : {})
     })
     capForApp(
       this.pendingStatusCards,
@@ -236,7 +238,11 @@ export class LarkStateStore {
     const out: LarkPendingStatusCard[] = []
     for (const entry of this.pendingStatusCards.values()) {
       if (entry.appId === appId && (externalId === undefined || entry.externalId === externalId)) {
-        out.push({ ...entry, deliveryIds: [...entry.deliveryIds] })
+        out.push({
+          ...entry,
+          deliveryIds: [...entry.deliveryIds],
+          ...(entry.steps ? { steps: entry.steps.map((step) => ({ ...step })) } : {})
+        })
       }
     }
     out.sort((a, b) => a.createdAt - b.createdAt)

@@ -1,7 +1,14 @@
 // Outbound Card JSON 2.0 and file delivery helpers for LarkBridge.
 import type { ConnectorAsker } from '../../shared/connectors/connector-cloud-contract'
+import type { ConnectorTurnActivityStep } from '../../shared/connectors/connector-turn-activity-contract'
 import { localConnectorContextItem } from '../external-conversations/local-connector-admission'
-import { buildNoteCard, buildStatusCard, prepareAnswerDelivery, type LarkCard2 } from './lark-cards'
+import {
+  buildNoteCard,
+  buildStatusCard,
+  prepareAnswerDelivery,
+  type LarkAnswerWorkSummary,
+  type LarkCard2
+} from './lark-cards'
 import { LarkApiError } from './lark-http-transport'
 import { larkConversationExternalId, parseLarkConversationExternalId } from './lark-message-text'
 import type { LarkRestClient } from './lark-rest-client'
@@ -22,6 +29,9 @@ export type ActiveLarkTurnUi = LarkDeliveryTarget & {
   statusMessageId?: string
   lastPatchedAt: number
   startedAt: number
+  activityPhases?: string[]
+  currentActivity?: string
+  planSteps?: ConnectorTurnActivityStep[]
 }
 
 export function resolveLarkDeliveryTarget(
@@ -138,7 +148,6 @@ export async function openLarkGroupThread(
   const buildInitialCard = (externalId: string) =>
     buildStatusCard({
       statusText: 'Thinking…',
-      botName: routed.bot.name,
       canStop: true,
       stopValue: { action: 'stop', externalId }
     })
@@ -196,9 +205,14 @@ export async function deliverLarkAnswer(
     replyInThreadDisabled: Set<string>
     uuid?: string
     updateStatusCard?: (card: LarkCard2) => Promise<boolean>
+    workSummary?: LarkAnswerWorkSummary
   }
 ): Promise<void> {
-  const delivery = prepareAnswerDelivery({ markdown, footerText })
+  const delivery = prepareAnswerDelivery({
+    markdown,
+    footerText,
+    workSummary: options.workSummary
+  })
   if (delivery.mode === 'card') {
     await deliverLarkCard(client, target, delivery.card, options)
     return
