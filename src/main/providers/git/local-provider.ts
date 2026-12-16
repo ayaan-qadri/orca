@@ -1,27 +1,6 @@
-import { createBranch } from '../../git/worktrees/checkout/create-branch'
-import { applyCommit, recoverSequencer } from '../../git/worktrees/checkout/commit-actions'
-import { gitSyncForkDefaultBranch } from '../../git/remotes/fork-sync'
 import type { GitRuntimeOptions } from '../../git/command-runner/git-runtime-options'
-import { checkIgnoredPaths } from '../../git/source-control/ignores/check-ignored-paths'
-import { checkoutBranch, listLocalBranches } from '../../git/worktrees/checkout/checkout'
-import { getHistory, getHistoryRefs } from '../../git/source-control/history'
-import { gitFastForward, gitFetch, gitPull, gitPush } from '../../git/remotes/remote'
-import { gitPullRebaseFromBase } from '../../git/remotes/remote-rebase'
-import { getRemoteCommitUrl, getRemoteFileUrl } from '../../git/remotes/repo-remote-queries'
 import { awaitWindowsHostGitEnvironmentReady } from '../../git/command-runner/host-routing/windows-host-git-environment'
 import { gitExecFileAsync } from '../../git/command-runner/git-exec-file'
-import {
-  abortMerge,
-  abortRebase,
-  detectConflictOperation,
-  readRebaseAutoStash
-} from '../../git/source-control/mutations/git-conflict-operation'
-import { continueRebase } from '../../git/source-control/mutations/rebase-continue'
-import {
-  bulkDiscardChanges,
-  discardChanges
-} from '../../git/source-control/mutations/discard-changes'
-import { discardStagedChanges } from '../../git/source-control/mutations/discard-staged-changes'
 import {
   bulkStageFiles,
   bulkUnstageFiles,
@@ -30,15 +9,6 @@ import {
   stageWorktreeChanges,
   unstageFile
 } from '../../git/source-control/mutations/staging'
-import { commitChanges, completeMerge } from '../../git/source-control/mutations/commit-changes'
-import { getBranchCompare } from '../../git/source-control/comparisons/branch-compare'
-import { getCommitCompare } from '../../git/source-control/comparisons/commit-compare'
-import { getCommitDiff } from '../../git/source-control/comparisons/commit-diff'
-import { getDiff } from '../../git/source-control/diffs/file-diff'
-import { getBlame } from '../../git/source-control/blame/git-blame-read'
-import { getStagedCommitContext } from '../../git/source-control/mutations/staged-commit-context'
-import { getStatus } from '../../git/source-control/status/status-read'
-import { getSubmoduleStatus } from '../../git/source-control/submodules/submodule-status'
 import { getUpstreamStatus } from '../../git/source-control/upstream/upstream'
 import { listWorktrees } from '../../git/worktrees/catalog/worktree-scan-cache'
 import type { IGitProvider } from './provider-contract'
@@ -63,6 +33,32 @@ export type LocalGitProvider = Omit<
   | 'forceDeletePreservedBranch'
 >
 
+// Git commands load on first use so desktop idle boot never parses them.
+const git = {
+  createBranch: () => import('../../git/worktrees/checkout/create-branch'),
+  commitActions: () => import('../../git/worktrees/checkout/commit-actions'),
+  forkSync: () => import('../../git/remotes/fork-sync'),
+  ignores: () => import('../../git/source-control/ignores/check-ignored-paths'),
+  checkout: () => import('../../git/worktrees/checkout/checkout'),
+  history: () => import('../../git/source-control/history'),
+  remote: () => import('../../git/remotes/remote'),
+  remoteRebase: () => import('../../git/remotes/remote-rebase'),
+  remoteQueries: () => import('../../git/remotes/repo-remote-queries'),
+  conflict: () => import('../../git/source-control/mutations/git-conflict-operation'),
+  rebaseContinue: () => import('../../git/source-control/mutations/rebase-continue'),
+  discard: () => import('../../git/source-control/mutations/discard-changes'),
+  discardStaged: () => import('../../git/source-control/mutations/discard-staged-changes'),
+  commit: () => import('../../git/source-control/mutations/commit-changes'),
+  branchCompare: () => import('../../git/source-control/comparisons/branch-compare'),
+  commitCompare: () => import('../../git/source-control/comparisons/commit-compare'),
+  commitDiff: () => import('../../git/source-control/comparisons/commit-diff'),
+  fileDiff: () => import('../../git/source-control/diffs/file-diff'),
+  blame: () => import('../../git/source-control/blame/git-blame-read'),
+  stagedContext: () => import('../../git/source-control/mutations/staged-commit-context'),
+  status: () => import('../../git/source-control/status/status-read'),
+  submodules: () => import('../../git/source-control/submodules/submodule-status')
+}
+
 export function createLocalGitProvider(options: LocalGitProviderOptions = {}): LocalGitProvider {
   const { getSharedLinkPaths = () => [], diffEncoding, ...base } = options
   const interactive = { ...base, admissionTier: 'interactive' as const }
@@ -70,40 +66,65 @@ export function createLocalGitProvider(options: LocalGitProviderOptions = {}): L
     getStatus: (worktreePath, statusOptions) => {
       // Shared directory symlinks do not match Git directory-only ignore rules.
       const sharedLinkPaths = getSharedLinkPaths()
-      return getStatus(worktreePath, {
+      const readOptions = {
         ...statusOptions,
         ...base,
         admissionTier: statusOptions?.admissionTier ?? 'status',
         ...(sharedLinkPaths.length > 0 ? { sharedLinkPaths } : {})
-      })
+      }
+      return git.status().then(({ getStatus }) => getStatus(worktreePath, readOptions))
     },
     getSubmoduleStatus: (worktreePath, submodulePath, area = 'unstaged') =>
-      getSubmoduleStatus(worktreePath, submodulePath, {
-        ...interactive,
-        ...(area === 'staged' ? { staged: true } : {})
-      }),
+      git.submodules().then(({ getSubmoduleStatus }) =>
+        getSubmoduleStatus(worktreePath, submodulePath, {
+          ...interactive,
+          ...(area === 'staged' ? { staged: true } : {})
+        })
+      ),
     checkIgnoredPaths: (worktreePath, relativePaths) =>
-      checkIgnoredPaths(worktreePath, relativePaths, interactive),
-    getHistoryRefs: (worktreePath, query) => getHistoryRefs(worktreePath, query, interactive),
+      git
+        .ignores()
+        .then(({ checkIgnoredPaths }) =>
+          checkIgnoredPaths(worktreePath, relativePaths, interactive)
+        ),
+    getHistoryRefs: (worktreePath, query) =>
+      git.history().then(({ getHistoryRefs }) => getHistoryRefs(worktreePath, query, interactive)),
     getHistory: (worktreePath, historyOptions = {}) =>
-      getHistory(worktreePath, { ...historyOptions, ...interactive }),
-    commit: (worktreePath, message) => commitChanges(worktreePath, message, interactive),
+      git
+        .history()
+        .then(({ getHistory }) => getHistory(worktreePath, { ...historyOptions, ...interactive })),
+    commit: (worktreePath, message) =>
+      git.commit().then(({ commitChanges }) => commitChanges(worktreePath, message, interactive)),
     createBranch: (worktreePath, name, startPoint) =>
-      createBranch(worktreePath, name, startPoint, interactive),
+      git
+        .createBranch()
+        .then(({ createBranch }) => createBranch(worktreePath, name, startPoint, interactive)),
     applyCommit: (worktreePath, operation, commitId) =>
-      applyCommit(worktreePath, operation, commitId, interactive),
+      git
+        .commitActions()
+        .then(({ applyCommit }) => applyCommit(worktreePath, operation, commitId, interactive)),
     recoverSequencer: (worktreePath, operation, action, request) =>
-      recoverSequencer(worktreePath, operation, action, interactive, request),
-    completeMerge: (worktreePath) => completeMerge(worktreePath, interactive),
-    getStagedCommitContext: (worktreePath) => getStagedCommitContext(worktreePath, interactive),
+      git
+        .commitActions()
+        .then(({ recoverSequencer }) =>
+          recoverSequencer(worktreePath, operation, action, interactive, request)
+        ),
+    completeMerge: (worktreePath) =>
+      git.commit().then(({ completeMerge }) => completeMerge(worktreePath, interactive)),
+    getStagedCommitContext: (worktreePath) =>
+      git
+        .stagedContext()
+        .then(({ getStagedCommitContext }) => getStagedCommitContext(worktreePath, interactive)),
     getDiff: (worktreePath, filePath, staged, compareAgainstHead, oldPath) =>
-      getDiff(worktreePath, filePath, staged, compareAgainstHead, {
-        ...interactive,
-        ...diffEncoding,
-        ...(oldPath ? { oldPath } : {})
-      }),
+      git.fileDiff().then(({ getDiff }) =>
+        getDiff(worktreePath, filePath, staged, compareAgainstHead, {
+          ...interactive,
+          ...diffEncoding,
+          ...(oldPath ? { oldPath } : {})
+        })
+      ),
     getBlame: (worktreePath, filePath, knownHeadOid) =>
-      getBlame(worktreePath, filePath, base, knownHeadOid),
+      git.blame().then(({ getBlame }) => getBlame(worktreePath, filePath, base, knownHeadOid)),
     stageFile: (worktreePath, filePath) => stageFile(worktreePath, filePath, interactive),
     resolveConflict: (worktreePath, filePath, resolution) =>
       resolveConflict(worktreePath, filePath, resolution, interactive),
@@ -120,32 +141,60 @@ export function createLocalGitProvider(options: LocalGitProviderOptions = {}): L
     },
     bulkUnstageFiles: (worktreePath, filePaths) =>
       bulkUnstageFiles(worktreePath, filePaths, interactive),
-    discardChanges: (worktreePath, filePath) => discardChanges(worktreePath, filePath, interactive),
+    discardChanges: (worktreePath, filePath) =>
+      git
+        .discard()
+        .then(({ discardChanges }) => discardChanges(worktreePath, filePath, interactive)),
     bulkDiscardChanges: (worktreePath, filePaths) =>
-      bulkDiscardChanges(worktreePath, filePaths, interactive),
+      git
+        .discard()
+        .then(({ bulkDiscardChanges }) => bulkDiscardChanges(worktreePath, filePaths, interactive)),
     discardStagedChanges: (worktreePath, filePaths) =>
-      discardStagedChanges(worktreePath, filePaths, interactive),
-    detectConflictOperation: (worktreePath) => detectConflictOperation(worktreePath, base),
-    abortMerge: (worktreePath, request) => abortMerge(worktreePath, interactive, request),
-    abortRebase: (worktreePath, request) => abortRebase(worktreePath, interactive, request),
+      git
+        .discardStaged()
+        .then(({ discardStagedChanges }) =>
+          discardStagedChanges(worktreePath, filePaths, interactive)
+        ),
+    detectConflictOperation: (worktreePath) =>
+      git
+        .conflict()
+        .then(({ detectConflictOperation }) => detectConflictOperation(worktreePath, base)),
+    abortMerge: (worktreePath, request) =>
+      git.conflict().then(({ abortMerge }) => abortMerge(worktreePath, interactive, request)),
+    abortRebase: (worktreePath, request) =>
+      git.conflict().then(({ abortRebase }) => abortRebase(worktreePath, interactive, request)),
     continueRebase: (worktreePath, action, request) =>
-      continueRebase(worktreePath, action, { ...interactive, ...request }),
-    readRebaseAutoStash: (worktreePath) => readRebaseAutoStash(worktreePath, base),
+      git
+        .rebaseContinue()
+        .then(({ continueRebase }) =>
+          continueRebase(worktreePath, action, { ...interactive, ...request })
+        ),
+    readRebaseAutoStash: (worktreePath) =>
+      git.conflict().then(({ readRebaseAutoStash }) => readRebaseAutoStash(worktreePath, base)),
     checkoutBranch: (worktreePath, branch, creation, detached) =>
-      checkoutBranch(
-        worktreePath,
-        branch,
-        { ...interactive, ...(detached ? { detached } : {}) },
-        creation
-      ),
-    listLocalBranches: (worktreePath) => listLocalBranches(worktreePath, base),
+      git
+        .checkout()
+        .then(({ checkoutBranch }) =>
+          checkoutBranch(
+            worktreePath,
+            branch,
+            { ...interactive, ...(detached ? { detached } : {}) },
+            creation
+          )
+        ),
+    listLocalBranches: (worktreePath) =>
+      git.checkout().then(({ listLocalBranches }) => listLocalBranches(worktreePath, base)),
     getBranchCompare: (worktreePath, baseRef, compareOptions) =>
-      getBranchCompare(worktreePath, baseRef, {
-        ...base,
-        admissionTier: compareOptions?.admissionTier ?? 'interactive'
-      }),
+      git.branchCompare().then(({ getBranchCompare }) =>
+        getBranchCompare(worktreePath, baseRef, {
+          ...base,
+          admissionTier: compareOptions?.admissionTier ?? 'interactive'
+        })
+      ),
     getCommitCompare: (worktreePath, commitId) =>
-      getCommitCompare(worktreePath, commitId, interactive),
+      git
+        .commitCompare()
+        .then(({ getCommitCompare }) => getCommitCompare(worktreePath, commitId, interactive)),
     getUpstreamStatus: (worktreePath, pushTarget, upstreamOptions) =>
       getUpstreamStatus(worktreePath, pushTarget, {
         ...base,
@@ -154,25 +203,41 @@ export function createLocalGitProvider(options: LocalGitProviderOptions = {}): L
           : {})
       }),
     pushBranch: (worktreePath, publish, pushTarget, pushOptions) =>
-      gitPush(worktreePath, publish === true, pushTarget, {
-        forceWithLease: pushOptions?.forceWithLease === true,
-        ...interactive
-      }),
+      git.remote().then(({ gitPush }) =>
+        gitPush(worktreePath, publish === true, pushTarget, {
+          forceWithLease: pushOptions?.forceWithLease === true,
+          ...interactive
+        })
+      ),
     pullBranch: (worktreePath, pushTarget, afterFetch) =>
-      gitPull(worktreePath, pushTarget, interactive, afterFetch),
+      git
+        .remote()
+        .then(({ gitPull }) => gitPull(worktreePath, pushTarget, interactive, afterFetch)),
     fastForwardBranch: (worktreePath, pushTarget) =>
-      gitFastForward(worktreePath, pushTarget, interactive),
+      git
+        .remote()
+        .then(({ gitFastForward }) => gitFastForward(worktreePath, pushTarget, interactive)),
     rebaseFromBase: (worktreePath, baseRef) =>
-      gitPullRebaseFromBase(worktreePath, baseRef, interactive),
+      git
+        .remoteRebase()
+        .then(({ gitPullRebaseFromBase }) =>
+          gitPullRebaseFromBase(worktreePath, baseRef, interactive)
+        ),
     fetchRemote: (worktreePath, pushTarget, forSync) =>
-      gitFetch(worktreePath, pushTarget, interactive, forSync),
+      git.remote().then(({ gitFetch }) => gitFetch(worktreePath, pushTarget, interactive, forSync)),
     syncForkDefaultBranch: (worktreePath, expectedUpstream, resolveForkParent) =>
-      gitSyncForkDefaultBranch(worktreePath, expectedUpstream, {
-        ...interactive,
-        ...(resolveForkParent ? { resolveForkParent } : {})
-      }),
+      git.forkSync().then(({ gitSyncForkDefaultBranch }) =>
+        gitSyncForkDefaultBranch(worktreePath, expectedUpstream, {
+          ...interactive,
+          ...(resolveForkParent ? { resolveForkParent } : {})
+        })
+      ),
     getCommitDiff: (worktreePath, args) =>
-      getCommitDiff(worktreePath, args, { ...interactive, ...diffEncoding }),
+      git
+        .commitDiff()
+        .then(({ getCommitDiff }) =>
+          getCommitDiff(worktreePath, args, { ...interactive, ...diffEncoding })
+        ),
     listWorktrees: (repoPath, listOptions) =>
       listWorktrees(repoPath, listOptions?.signal ? { ...base, signal: listOptions.signal } : base),
     exec: (args, cwd, execOptions) =>
@@ -184,10 +249,12 @@ export function createLocalGitProvider(options: LocalGitProviderOptions = {}): L
       }),
     getRemoteFileUrl: async (worktreePath, relativePath, line, endLine) => {
       await awaitWindowsHostGitEnvironmentReady({ ...base, cwd: worktreePath })
+      const { getRemoteFileUrl } = await git.remoteQueries()
       return getRemoteFileUrl(worktreePath, relativePath, line, endLine, base)
     },
     getRemoteCommitUrl: async (worktreePath, sha) => {
       await awaitWindowsHostGitEnvironmentReady({ cwd: worktreePath })
+      const { getRemoteCommitUrl } = await git.remoteQueries()
       return getRemoteCommitUrl(worktreePath, sha)
     }
   }

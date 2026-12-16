@@ -1,24 +1,12 @@
-import { adoptMaterializedRuntimePtySpawn } from './spawn-early'
-import { createRuntimePtySpawnState } from './spawn-state'
 import {
   getLocalPtyProvider,
   getProviderForPty,
   hasPtyProviderForInspection
 } from '../provider/registry'
-import {
-  getLocalAutomaticWorkStatus,
-  localTerminalLimit,
-  resumeLocalAutomaticWork
-} from '../../../daemon/providers/lifecycle/daemon-automatic-work-resume'
 import { makePaneKey } from '../../../../shared/workspace-layout/stable-pane-id'
-import {
-  armRuntimeCodexAccountRestart,
-  prepareWindowsCodexAccountRestart
-} from '../host-env/codex-restart-runtime'
 import { claimRuntimePaneCreate, makePaneSpawnReservationKey } from '../pane/spawn-reservation'
 import type { PtyRuntimeControllerDeps } from './controller-deps'
 import { requestRepaintFromRuntimeController } from './pty-repaint-request'
-import { spawnPtyFromRuntimeController } from './spawn'
 import {
   killPtyFromRuntimeController,
   retireRejectedPtyFromRuntimeController,
@@ -61,7 +49,6 @@ import {
   getConnectionExecutionHostId,
   LOCAL_EXECUTION_HOST_ID
 } from '../../../../shared/execution-host/execution-host'
-import { keepsAbsentBindingForSwap } from '../ipc/spawn-absent-binding-swap'
 
 export function installPtyRuntimeController(deps: PtyRuntimeControllerDeps): void {
   const { runtime, adoptStablePane, requestSerializedBuffer } = deps
@@ -79,6 +66,8 @@ export function installPtyRuntimeController(deps: PtyRuntimeControllerDeps): voi
     },
     prepareCodexAccountRestart: async (args) => {
       const isSharing = () => deps.getSettings?.()?.codexShareHistoryAcrossAccounts !== false
+      const { armRuntimeCodexAccountRestart, prepareWindowsCodexAccountRestart } =
+        await import('../host-env/codex-restart-runtime')
       const prepared = await prepareWindowsCodexAccountRestart({
         ...args,
         shareHistoryAcrossAccounts: isSharing(),
@@ -103,7 +92,15 @@ export function installPtyRuntimeController(deps: PtyRuntimeControllerDeps): voi
         throw new Error('client_disconnected')
       }
       await awaitLocalPtyStartup(args.connectionId)
-
+      const [
+        { keepsAbsentBindingForSwap },
+        { adoptMaterializedRuntimePtySpawn },
+        { createRuntimePtySpawnState }
+      ] = await Promise.all([
+        import('../ipc/spawn-absent-binding-swap'),
+        import('./spawn-early'),
+        import('./spawn-state')
+      ])
       const adopted = await adoptStablePane({
         ...args,
         // Only a fresh launch can swap the dead binding.
@@ -118,23 +115,32 @@ export function installPtyRuntimeController(deps: PtyRuntimeControllerDeps): voi
     },
     spawn: async (args) => {
       await awaitLocalPtyStartup(args.connectionId)
+      const { spawnPtyFromRuntimeController } = await import('./spawn')
       return spawnPtyFromRuntimeController(deps, args)
     },
     // Local owner only: read-only status stays passive on deferred idle boots; edits/resume acquire live authority.
     terminalLimit: async (update) => {
       if (update === undefined) {
         await deps.getLocalPtyProviderStartupPromise(LOCAL_EXECUTION_HOST_ID)
+        const { localTerminalLimit } =
+          await import('../../../daemon/providers/lifecycle/daemon-automatic-work-resume')
         return localTerminalLimit(getLocalPtyProvider(), undefined)
       }
       await awaitLocalPtyStartup(null)
+      const { localTerminalLimit } =
+        await import('../../../daemon/providers/lifecycle/daemon-automatic-work-resume')
       return localTerminalLimit(getLocalPtyProvider(), update)
     },
     getAutomaticWorkStatus: async () => {
       await deps.getLocalPtyProviderStartupPromise(LOCAL_EXECUTION_HOST_ID)
+      const { getLocalAutomaticWorkStatus } =
+        await import('../../../daemon/providers/lifecycle/daemon-automatic-work-resume')
       return getLocalAutomaticWorkStatus(getLocalPtyProvider())
     },
     resumeAutomaticWork: async (preview) => {
       await awaitLocalPtyStartup(null)
+      const { resumeLocalAutomaticWork } =
+        await import('../../../daemon/providers/lifecycle/daemon-automatic-work-resume')
       return resumeLocalAutomaticWork(getLocalPtyProvider(), preview)
     },
     write: (ptyId, data, inputKind) => writePtyFromRuntimeController(deps, ptyId, data, inputKind),

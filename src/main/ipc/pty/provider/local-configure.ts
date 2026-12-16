@@ -20,7 +20,6 @@ import {
   stampWslOrchestrationCompatibilityHost
 } from '../../../pty/shell-startup/wsl-orca-env'
 import type { CodexAccountSelectionTarget } from '../../../../shared/agent-accounts/codex/codex-selection-lane'
-import { buildPtyHostEnv } from '../host-env/assembly'
 import { detectBareShellPluginAgentsOnPath } from '../../../agent-hooks/installation/bare-shell-plugin-agent-presence'
 import { stampRuntimeSourceEnv } from '../../../../shared/remote-runtime/host-catalog/runtime-source-env'
 import { getRuntimeSourceStamp } from '../../../runtime/hosts/platform-probe/host-descriptor'
@@ -116,6 +115,7 @@ export function configureLocalPtyProvider(args: {
         : Promise.resolve(false)
     ])
     await readPersistedWindowsPathSegmentsAsync()
+    const { buildPtyHostEnv } = await import('../host-env/assembly')
     const env = buildPtyHostEnv(id, baseEnv, {
       isPackaged: getAppEnvironment().isPackaged(),
       resourcesPath: process.resourcesPath,

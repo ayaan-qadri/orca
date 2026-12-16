@@ -2,15 +2,11 @@ import { formatTerminalStartFailure } from '../../../../shared/terminal/pty/life
 import { getPtyIpc } from '../pty-host-bindings'
 import { resolvePersistedStablePaneOwner } from '../pane/stable-owner'
 import { resolveEarlyPaneKey } from './spawn-begin'
-import { runPtyIpcSpawn } from './spawn-run'
 import type { PtySpawnIpcArgs, PtySpawnIpcDeps } from './spawn-types'
 import {
   getConnectionExecutionHostId,
   LOCAL_EXECUTION_HOST_ID
 } from '../../../../shared/execution-host/execution-host'
-import { attachOnlyViewOf, attachViewAfterHiddenStart } from '../pane/attach-only-view'
-import { normalizePtySpawnSessionId } from '../spawn/spawn-operation'
-import { attachPaneView, mayAttachPty } from './attach-pane'
 import { isActiveManagedAuthBlocked } from '../../../orca-profiles/cloud-auth/active-team-capabilities'
 import { isDeferredDaemonInitPending } from '../../../daemon/providers/lifecycle/daemon-provider-state'
 import { isHostStoppingOrShuttingDown } from '../../../startup/quit/host-shutdown-state'
@@ -33,6 +29,17 @@ export function installPtySpawnIpcHandler(deps: PtySpawnIpcDeps): void {
     if (isActiveManagedAuthBlocked()) {
       throw new Error('Sign in is required by your organization before starting terminals.')
     }
+    const [
+      { runPtyIpcSpawn },
+      { attachOnlyViewOf, attachViewAfterHiddenStart },
+      { normalizePtySpawnSessionId },
+      { mayAttachPty }
+    ] = await Promise.all([
+      import('./spawn-run'),
+      import('../pane/attach-only-view'),
+      import('../spawn/spawn-operation'),
+      import('./attach-pane')
+    ])
     const execute = async (): Promise<Awaited<ReturnType<typeof runPtyIpcSpawn>>> => {
       const mayAttach = (id: string) => mayAttachPty(deps, event, id, args)
       const sessionId = normalizePtySpawnSessionId(args.sessionId)
@@ -84,7 +91,8 @@ export function installPtySpawnIpcHandler(deps: PtySpawnIpcDeps): void {
       throw error
     }
   })
-  ipcMain.handle('pty:attachPane', (event, request: unknown) =>
-    attachPaneView(deps, request, event)
-  )
+  ipcMain.handle('pty:attachPane', async (event, request: unknown) => {
+    const { attachPaneView } = await import('./attach-pane')
+    return attachPaneView(deps, request, event)
+  })
 }

@@ -1,15 +1,11 @@
-import { createOutOfProcessLauncher } from '../launch/daemon-out-of-process-launcher'
 import { isDaemonRestartInFlight } from '../providers/lifecycle/daemon-restart-state'
 import { isHostUninstallFenced } from '../../startup/quit/host-shutdown-state'
 import { relayRuntimeDirFor } from '../endpoint/publication/daemon-runtime-dir'
 import { probeDaemonSocket } from '../launch/daemon-launch-paths'
-import { launchRelayDaemon, openRelayClient, relayLaunchPolicy } from './lazy-relay-launch'
 import type { DaemonLauncher, DaemonProcessHandle } from '../launch/daemon-spawner'
 import { PROTOCOL_VERSION } from '../protocol/daemon-protocol-version'
-import { discoverRelayDaemonVersions } from '../providers/routing/daemon-legacy-adapters'
 import { createLegacyClientRetirementMonitor } from '../providers/routing/daemon-legacy-idle-retirement'
 import type { DaemonClient } from '../transport/client/daemon-client'
-import { killAllLazyRelayDaemons } from './lazy-relay-daemon-shutdown'
 
 let activeRuntimeDir: string | null = null
 const adoptedClients = new Map<number, DaemonClient>()
@@ -98,6 +94,7 @@ async function connectRelayClient(
     epoch !== shutdownEpoch ||
     isHostUninstallFenced() ||
     (protocolVersion === PROTOCOL_VERSION && ensureEpoch !== currentEnsureEpoch)
+  const { openRelayClient } = await import('./lazy-relay-launch')
   const client = await openRelayClient(relayRuntimeDir, protocolVersion)
   if (!client || isStale()) {
     client?.disconnect()
@@ -140,7 +137,8 @@ export async function adoptExistingLazyRelayClients(
   const adoptPromise = (async (): Promise<DaemonClient[]> => {
     const existing = connectedAdoptedClients(relayRuntimeDir)
     const connectedVersions = new Set(existing.map((client) => client.protocolVersion))
-    const { versions, unreachable, currentUnreachable } = await discoverRelayDaemonVersions(
+    const legacy = await import('../providers/routing/daemon-legacy-adapters')
+    const { versions, unreachable, currentUnreachable } = await legacy.discoverRelayDaemonVersions(
       relayRuntimeDir,
       connectedVersions,
       PROTOCOL_VERSION,
@@ -215,6 +213,11 @@ export async function ensureLazyRelayClient(
   launchController = controller
   const ensurePromise: Promise<DaemonClient | null> = (async (): Promise<DaemonClient | null> => {
     try {
+      const [{ createOutOfProcessLauncher }, { launchRelayDaemon, relayLaunchPolicy }] =
+        await Promise.all([
+          import('../launch/daemon-out-of-process-launcher'),
+          import('./lazy-relay-launch')
+        ])
       const launcher =
         launcherFactory?.(relayRuntimeDir) ??
         createOutOfProcessLauncher(relayRuntimeDir, relayLaunchPolicy(isCanceled))
@@ -320,6 +323,7 @@ export async function shutdownLazyRelayClient(options?: {
   }
   handle?.releaseAdoptionLease?.()
   if (options?.killDaemon) {
+    const { killAllLazyRelayDaemons } = await import('./lazy-relay-daemon-shutdown')
     await killAllLazyRelayDaemons({ handle, runtimeDir, clients })
   }
   return currentClient

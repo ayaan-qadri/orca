@@ -21,7 +21,6 @@ import {
   type DeferredDaemonInitContext
 } from '../../daemon/providers/lifecycle/daemon-provider-state'
 import { RetiredMacPrimaryBlockedError } from '../../daemon/executable-host/macos/macos-retired-primary'
-import { initDaemonPtyProvider } from '../../daemon/providers/lifecycle/daemon-provider-init'
 import { repairExistingDaemonHistoryDirPermissions } from '../../daemon/launch/daemon-launch-paths'
 import { installDesktopDaemonProviderRoutes } from './daemon-provider-relay-binding'
 import { shouldDeferDesktopDaemonStartup } from './daemon-startup-probes'
@@ -144,6 +143,8 @@ export function startTerminalRuntimeStartupServices(): WindowsDesktopStartupServ
       service: 'daemon-pty-provider',
       ...(lazy ? { lazy: true } : {})
     })
+    const { initDaemonPtyProvider } =
+      await import('../../daemon/providers/lifecycle/daemon-provider-init')
     // Only GUI macOS daemons follow login-session death; serve must survive SSH disconnect.
     await initDaemonPtyProvider(signal, {
       macosLoginSessionWatch: process.platform === 'darwin' && !state.isServeMode,

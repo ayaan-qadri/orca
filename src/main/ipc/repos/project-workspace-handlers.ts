@@ -16,17 +16,11 @@ import {
   normalizeGitRemoteUrl,
   type GitRemoteIdentity
 } from '../../../shared/git/remotes/git-remote-identity'
-import {
-  collectAuthorizedMultiRepoStatus,
-  type MultiRepoStatusRequest
-} from '../../runtime/workspaces/source-control/task-folder-workspace-status'
-import { runTaskFolderGit } from '../../runtime/workspaces/task-folder/task-folder-git'
-import {
-  commitCompanionMember,
-  getCompanionFileDiff,
-  pushCompanionMember
-} from '../../runtime/workspaces/task-folder/project-worktree-companion-actions'
+import type { MultiRepoStatusRequest } from '../../runtime/workspaces/source-control/task-folder-workspace-status'
 import { notifyReposChanged } from './repos-changed-notification'
+
+const companionActions = () =>
+  import('../../runtime/workspaces/task-folder/project-worktree-companion-actions')
 
 export function registerProjectWorkspaceHandlers(
   mainWindow: BrowserWindow | null,
@@ -51,8 +45,11 @@ export function registerProjectWorkspaceHandlers(
 
   ipc.handle(
     'projects:getMultiRepoStatus',
-    (_event, args: MultiRepoStatusRequest): Promise<MultiRepoWorkspaceStatusSnapshot> =>
-      collectAuthorizedMultiRepoStatus(store, args)
+    async (_event, args: MultiRepoStatusRequest): Promise<MultiRepoWorkspaceStatusSnapshot> => {
+      const status =
+        await import('../../runtime/workspaces/source-control/task-folder-workspace-status')
+      return status.collectAuthorizedMultiRepoStatus(store, args)
+    }
   )
 
   ipc.handle(
@@ -97,6 +94,8 @@ export function registerProjectWorkspaceHandlers(
           throw new Error('Not a real git marker')
         }
         kind = 'git'
+        const { runTaskFolderGit } =
+          await import('../../runtime/workspaces/task-folder/task-folder-git')
         const remoteUrl = (
           await runTaskFolderGit(targetPath, ['config', '--get', 'remote.origin.url']).catch(
             () => ''
@@ -145,7 +144,9 @@ export function registerProjectWorkspaceHandlers(
         stageAllIfIndexEmpty?: boolean
       }
     ): Promise<{ commitHash: string; committedStagedOnly: boolean }> => {
-      return commitCompanionMember({ store, ...args })
+      return companionActions().then(({ commitCompanionMember }) =>
+        commitCompanionMember({ store, ...args })
+      )
     }
   )
 
@@ -155,7 +156,9 @@ export function registerProjectWorkspaceHandlers(
       _event,
       args: { worktreeId: string; memberRootPath: string; expectedStatus?: string }
     ): Promise<{ branch: string; remote: string; compareUrl: string | null }> => {
-      return pushCompanionMember({ store, ...args })
+      return companionActions().then(({ pushCompanionMember }) =>
+        pushCompanionMember({ store, ...args })
+      )
     }
   )
 
@@ -170,7 +173,9 @@ export function registerProjectWorkspaceHandlers(
         untracked?: boolean
       }
     ): Promise<{ diff: string }> => {
-      return getCompanionFileDiff({ store, ...args })
+      return companionActions().then(({ getCompanionFileDiff }) =>
+        getCompanionFileDiff({ store, ...args })
+      )
     }
   )
 }

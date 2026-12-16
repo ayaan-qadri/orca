@@ -1,6 +1,5 @@
 import type { PtyCellSize } from '../../../shared/terminal/pty/pty-cell-size'
 import { randomUUID } from 'node:crypto'
-import { observePtyForeground } from '../../pty/process-retirement/pty-master-foreground-observation'
 import type * as pty from 'node-pty'
 import type { IPtyProvider, PtySpawnOptions } from '../pty/provider-contract'
 import type { PtyProcessInfo } from '../pty/process-info'
@@ -54,7 +53,6 @@ import {
   sendLocalPtySignal,
   writeLocalPty
 } from './local-pty-session-operations'
-import { spawnLocalPty } from './local-pty-spawn'
 import { killAllLocalPtys, killOrphanedLocalPtys, shutdownLocalPty } from './local-pty-termination'
 
 export class LocalPtyProvider implements IPtyProvider {
@@ -72,6 +70,7 @@ export class LocalPtyProvider implements IPtyProvider {
   }
 
   async spawn(args: PtySpawnOptions): Promise<PtySpawnResult> {
+    const { spawnLocalPty } = await import('./local-pty-spawn')
     const result = await spawnLocalPty(args, () => this.opts)
     if (result.isReattach && ptyIncarnations.get(result.id) === result.incarnationId) {
       this.refreshLoadGeneration(result.id)
@@ -173,6 +172,8 @@ export class LocalPtyProvider implements IPtyProvider {
       }
     }
     if (options?.foregroundOnly === true) {
+      const { observePtyForeground } =
+        await import('../../pty/process-retirement/pty-master-foreground-observation')
       const requestedAt = Date.now()
       const sample = await observePtyForeground(
         proc,
